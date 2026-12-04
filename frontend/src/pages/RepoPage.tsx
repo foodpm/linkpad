@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../AuthContext'
-import { repos, links, follows, bookmarks, categories as homeCats, tools, faviconCache, pdfLinks, openLinkUrl, API_BASE } from '../api'
+import { repos, links, bookmarks, categories as homeCats, tools, faviconCache, pdfLinks, openLinkUrl, API_BASE } from '../api'
 import { Plus, ExternalLink, Star, Heart, Edit3, Trash2, Tag, Lock as LockIcon, Settings, UserPlus, Users, Save, Camera, X, Home, MoreVertical, Loader2, AlertTriangle, Link2Off, RefreshCw, FileText } from 'lucide-react'
 import { showToast } from '../components/Toast'
 import Toast from '../components/Toast'
 import AuthModal from '../components/AuthModal'
 import DeadLinksModal from '../components/DeadLinksModal'
+import FollowRepoModal from '../components/FollowRepoModal'
 import LinkPreviewHost, { scheduleLinkPreview, cancelLinkPreview } from '../components/LinkPreview'
 import LinkDescriptionInput from '../components/LinkDescriptionInput'
 import CategoryMultiSelect from '../components/CategoryMultiSelect'
@@ -112,13 +113,8 @@ export default function RepoPage() {
 
   // Follow modal
   const [showFollowModal, setShowFollowModal] = useState(false)
-  const [followCatId, setFollowCatId] = useState('')
   const [followResync, setFollowResync] = useState(false)
   const [dismissBanner, setDismissBanner] = useState(false)
-  // 与首页重复的链接（关注/同步时可勾选排除）
-  const [duplicateLinks, setDuplicateLinks] = useState<any[]>([])
-  const [skipLinkIds, setSkipLinkIds] = useState<Set<string>>(new Set())
-  const [duplicatesLoading, setDuplicatesLoading] = useState(false)
 
   // Confirm dialog
   const [confirmAction, setConfirmAction] = useState<{ message: string; onConfirm: () => void } | null>(null)
@@ -142,7 +138,6 @@ export default function RepoPage() {
   const [linkType, setLinkType] = useState<'url' | 'pdf'>('url')
   const [linkPdfUploading, setLinkPdfUploading] = useState(false)
   const [linkPdfError, setLinkPdfError] = useState('')
-  const [following, setFollowing] = useState(false)
 
   // Auth modal
   const [showAuth, setShowAuth] = useState(false)
@@ -453,45 +448,9 @@ export default function RepoPage() {
     setRepo(r); setShowEditRepo(false)
   }
 
-  const toggleFollow = async () => {
-    if (!id) return
-    if (!repo.is_following) return
-    try {
-      await follows.repo.unfollow(id)
-      setRepo({ ...repo, is_following: false, follower_count: repo.follower_count - 1 })
-    } catch { showToast(t('取消失败，请重试'), 'error') }
-  }
-
   const openFollowModal = (resync: boolean) => {
     setFollowResync(resync)
-    setFollowCatId(resync ? (repo.follow_target_category_id || '') : '')
-    homeCats.list().then(setHomeCategories).catch(() => {})
     setShowFollowModal(true)
-    // 扫描首页与本仓库重复的链接
-    if (user && id) {
-      setDuplicatesLoading(true)
-      follows.repo.duplicates(id)
-        .then((r: any) => {
-          const dups = r?.duplicates || []
-          setDuplicateLinks(dups)
-          setSkipLinkIds(new Set(dups.map((d: any) => d.link_id)))
-        })
-        .catch(() => { setDuplicateLinks([]); setSkipLinkIds(new Set()) })
-        .finally(() => setDuplicatesLoading(false))
-    }
-  }
-
-  const followWithCategory = async () => {
-    if (!id) return
-    setFollowing(true)
-    try {
-      const wasFollowing = repo.is_following
-      await follows.repo.follow(id, followCatId || undefined, skipLinkIds.size > 0 ? Array.from(skipLinkIds) : undefined)
-      setRepo({ ...repo, is_following: true, follower_count: wasFollowing ? repo.follower_count : repo.follower_count + 1 })
-      setShowFollowModal(false)
-      showToast(wasFollowing ? t('已重新同步，首页链接已按仓库当前状态刷新') : t('关注成功，链接已同步到首页'))
-    } catch { showToast(t('操作失败，请重试'), 'error') }
-    finally { setFollowing(false) }
   }
 
   const toggleBookmark = async () => {
@@ -1178,60 +1137,22 @@ export default function RepoPage() {
         </div>
       )}
       {/* Follow Modal */}
-      {showFollowModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/20 backdrop-blur-sm" onClick={() => setShowFollowModal(false)} />
-          <div className="relative bg-white rounded-3xl border border-white/60 shadow-xl p-6 w-full max-w-sm mx-4">
-            <ModalTitle icon={Star} title={followResync ? t('同步设置') : t('关注仓库')} />
-            <p className="text-sm text-gray-500 mb-4">{followResync ? t('重新同步会清掉首页中来自该仓库的旧链接，按仓库当前的分类与顺序重新复制一份。') : t('关注后，仓库链接更新会同步更新到您选择的首页菜单。')}</p>
-            <p className="text-sm font-medium text-gray-700 mb-2">{t('选择首页分类同步链接：')}</p>
-            <select value={followCatId} onChange={e => setFollowCatId(e.target.value)} className="w-full h-12 px-4 mb-4 bg-white/60 border border-gray-200 rounded-2xl focus:outline-none focus:ring-2 focus:ring-blue-400/50 text-gray-800 text-sm">
-              <option value="">{t('不同步')}</option>
-              {homeCategories.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-            {followCatId && duplicateLinks.length > 0 && (
-              <div className="mb-4">
-                <p className="text-xs text-gray-500 mb-2 leading-relaxed">
-                  {t('检测到 {n} 个链接与您首页的链接重复，勾选后将不同步到首页：', { n: duplicateLinks.length })}
-                </p>
-                <div className="max-h-40 overflow-y-auto rounded-2xl border border-white/80 bg-white/50 divide-y divide-white/60">
-                  {duplicateLinks.map(d => (
-                    <label key={d.link_id} className="flex items-center gap-2.5 px-3 py-2 cursor-pointer hover:bg-white/50 transition-colors">
-                      <input
-                        type="checkbox"
-                        checked={skipLinkIds.has(d.link_id)}
-                        onChange={e => {
-                          const next = new Set(skipLinkIds)
-                          if (e.target.checked) next.add(d.link_id)
-                          else next.delete(d.link_id)
-                          setSkipLinkIds(next)
-                        }}
-                        className="w-4 h-4 accent-blue-500 shrink-0"
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-sm text-gray-800 truncate">{d.name}</span>
-                        <span className="block text-xs text-gray-400 truncate">{d.url}</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div className="flex gap-2">
-              {followResync ? (
-                <>
-                  <button onClick={() => { setShowFollowModal(false); setConfirmAction({ message: t('取消关注后，首页的该仓库链接将同步删除'), onConfirm: toggleFollow }) }} disabled={following} className="flex-1 h-11 rounded-2xl border border-red-200 text-red-500 hover:bg-red-50 disabled:opacity-60">{t('取消关注')}</button>
-                  <button onClick={followWithCategory} disabled={following || !followCatId} className="flex-1 h-11 rounded-2xl bg-blue-500 text-white hover:bg-blue-600 disabled:opacity-60">{following ? t('正在同步...') : t('重新同步')}</button>
-                </>
-              ) : (
-                <>
-                  <button onClick={() => setShowFollowModal(false)} className="flex-1 h-11 rounded-2xl bg-gray-100 text-gray-600 hover:bg-gray-200">{t('取消')}</button>
-                  <button onClick={followWithCategory} disabled={following} className="flex-1 h-11 rounded-2xl bg-blue-500 text-white hover:bg-blue-600 disabled:opacity-60">{following ? t('正在关注...') : t('确认关注')}</button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+      {showFollowModal && id && repo && (
+        <FollowRepoModal
+          repoId={id}
+          resync={followResync}
+          followTargetCategoryId={repo.follow_target_category_id || ''}
+          onClose={() => setShowFollowModal(false)}
+          onFollowed={() => {
+            const wasFollowing = repo.is_following
+            setRepo({ ...repo, is_following: true, follower_count: wasFollowing ? repo.follower_count : repo.follower_count + 1 })
+            setShowFollowModal(false)
+          }}
+          onUnfollowed={() => {
+            setRepo({ ...repo, is_following: false, follower_count: Math.max(0, repo.follower_count - 1) })
+            setShowFollowModal(false)
+          }}
+        />
       )}
       {showAuth && <AuthModal onClose={() => setShowAuth(false)} />}
       <DeadLinksModal open={showDeadLinks} links={deadLinks} busy={removingDead}

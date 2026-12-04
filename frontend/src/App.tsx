@@ -46,11 +46,12 @@ import { WeatherWidgetCard } from './components/WeatherWidget'
 // 鱼缸懒加载：three.js 体积大，拆成独立 chunk，仅首次渲染鱼缸卡片时才下载（开关关闭时用户不会加载这段代码）
 const FishTankWidgetCard = lazy(() => import('./components/fishtank/FishTankWidget').then(m => ({ default: m.FishTankWidgetCard })))
 import DeadLinksModal from './components/DeadLinksModal'
+import FollowRepoModal from './components/FollowRepoModal'
 import { isImageIcon } from './image'
 
 // ---------- 实验性组件开关（暂时下线：置 true 恢复） ----------
 const WEATHER_FX_ENABLED = false
-const FISHTANK_ENABLED = false
+const FISHTANK_ENABLED = true
 
 type NavSection = 'home' | 'repos' | 'favorites' | 'bookmarks' | 'discover'
 
@@ -3540,25 +3541,17 @@ function DiscoverRepoCard({ repo, user, follows, bookmarks }: { repo: any; user:
   const [isBookmarked, setIsBookmarked] = useState(repo.is_bookmarked || false)
   const [followerCount, setFollowerCount] = useState(repo.follower_count || 0)
   const [bookmarkCount, setBookmarkCount] = useState(repo.bookmark_count || 0)
+  const [showFollowModal, setShowFollowModal] = useState(false)
 
   const handleClick = () => {
     window.open(`/repo/${repo.id}`, '_blank', 'noopener,noreferrer')
   }
 
-  const handleFollow = async (e: React.MouseEvent) => {
+  // 关注/已关注都弹出同步设置弹窗（未关注→关注流程；已关注→同步设置/取消关注）
+  const handleFollow = (e: React.MouseEvent) => {
     e.stopPropagation()
     if (!user) return
-    try {
-      if (isFollowing) {
-        await follows.repo.unfollow(repo.id)
-        setIsFollowing(false)
-        setFollowerCount(c => Math.max(0, c - 1))
-      } else {
-        await follows.repo.follow(repo.id)
-        setIsFollowing(true)
-        setFollowerCount(c => c + 1)
-      }
-    } catch {}
+    setShowFollowModal(true)
   }
 
   const handleBookmark = async (e: React.MouseEvent) => {
@@ -3621,6 +3614,26 @@ function DiscoverRepoCard({ repo, user, follows, bookmarks }: { repo: any; user:
           )}
         </div>
       </div>
+      {showFollowModal && (
+        <FollowRepoModal
+          repoId={repo.id}
+          resync={isFollowing}
+          followTargetCategoryId={repo.follow_target_category_id || ''}
+          onClose={() => setShowFollowModal(false)}
+          onFollowed={() => {
+            if (!isFollowing) {
+              setIsFollowing(true)
+              setFollowerCount(c => c + 1)
+            }
+            setShowFollowModal(false)
+          }}
+          onUnfollowed={() => {
+            setIsFollowing(false)
+            setFollowerCount(c => Math.max(0, c - 1))
+            setShowFollowModal(false)
+          }}
+        />
+      )}
     </div>
   )
 }
