@@ -1,40 +1,5 @@
-// 仿真鱼缸：共享常量 / 物种表 / 加鱼弹窗用的 2D 预览绘制（无 WebGL）
-// 实时渲染已迁移到 fishtank3dEngine.ts（three.js）
-
-export type TankStyle = 'classic' | 'eco' | 'sea'
-export type FishSpecies = 'koi' | 'goldfish' | 'guppy' | 'angelfish' | 'zebrafish' | 'betta' | 'clownfish' | 'neon'
-
-export interface FishConfig {
-  id: string
-  species: FishSpecies
-  size?: number // 0.85-1.15 体型缩放
-}
-
-export const MAX_FISH = 12
-export const TANK_STYLE_ORDER: TankStyle[] = ['classic', 'eco', 'sea']
-export const TANK_STYLE_NAMES: Record<TankStyle, string> = {
-  classic: '经典玻璃缸',
-  eco: '生态草缸',
-  sea: '海水缸',
-}
-
-// ---------- 工具 ----------
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a |= 0; a = (a + 0x6D2B79F5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-function hashStr(s: string): number {
-  let h = 2166136261
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) }
-  return h >>> 0
-}
+// 设置面板用的 2D 缩略图（纯 canvas，不占 WebGL 上下文）：物种预览 + 造景预览
+import { THEMES, hashStr, mulberry32, type FishSpecies, type TankStyle } from './types'
 
 // ---------- 物种定义（预览绘制用） ----------
 
@@ -52,7 +17,7 @@ interface SpeciesDef {
   tailColor?: string[][]     // 尾鳍渐变（随变体）
 }
 
-export const SPECIES: Record<FishSpecies, SpeciesDef> = {
+const SPECIES: Record<FishSpecies, SpeciesDef> = {
   koi: {
     len: [34, 44], ratio: 3.2, tail: 'fan', speed: [18, 30], dorsal: 0.22,
     pattern: 'patches',
@@ -313,7 +278,7 @@ function renderFish(ctx: CanvasRenderingContext2D, o: FishDrawOpts): void {
   ctx.globalAlpha = 1
 }
 
-/** 物种预览图（加鱼弹窗用），time 秒驱动摆尾动画 */
+/** 物种预览图（设置面板用），time 秒驱动摆尾动画 */
 export function drawFishPreview(canvas: HTMLCanvasElement, species: FishSpecies, time: number): void {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
@@ -337,4 +302,195 @@ export function drawFishPreview(canvas: HTMLCanvasElement, species: FishSpecies,
     seed: hashStr(species),
   })
   ctx.restore()
+}
+
+// ---------- 造景预览 ----------
+
+function hexA(hex: string, alpha: number): string {
+  const h = hex.replace('#', '')
+  const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`
+}
+
+function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath()
+  ctx.moveTo(x + r, y)
+  ctx.arcTo(x + w, y, x + w, y + h, r)
+  ctx.arcTo(x + w, y + h, x, y + h, r)
+  ctx.arcTo(x, y + h, x, y, r)
+  ctx.arcTo(x, y, x + w, y, r)
+  ctx.closePath()
+}
+
+/** 造景缩略图：只读主题表里的颜色，画一个静态小缸 */
+export function drawThemePreview(canvas: HTMLCanvasElement, themeId: TankStyle): void {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const th = THEMES[themeId]
+  const cw = canvas.clientWidth || 96
+  const ch = canvas.clientHeight || 64
+  const dpr = Math.min(2, window.devicePixelRatio || 1)
+  if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+    canvas.width = Math.round(cw * dpr)
+    canvas.height = Math.round(ch * dpr)
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, cw, ch)
+
+  const pad = 3
+  const x0 = pad, y0 = pad, w = cw - pad * 2, h = ch - pad * 2
+  const r = 7
+  const rnd = mulberry32(hashStr(themeId + ':thumb'))
+
+  ctx.save()
+  roundRectPath(ctx, x0, y0, w, h, r)
+  ctx.clip()
+
+  // 水色
+  const g = ctx.createLinearGradient(0, y0, 0, y0 + h)
+  g.addColorStop(0, th.water.top)
+  g.addColorStop(0.45, th.water.mid)
+  g.addColorStop(1, th.water.bottom)
+  ctx.fillStyle = g
+  ctx.fillRect(x0, y0, w, h)
+
+  // 光柱
+  ctx.globalCompositeOperation = 'lighter'
+  for (let i = 0; i < th.lights.rays; i++) {
+    const u = th.lights.rays > 1 ? i / (th.lights.rays - 1) : 0.5
+    const rx = x0 + w * (0.2 + 0.6 * u)
+    const rg = ctx.createLinearGradient(0, y0, 0, y0 + h * 0.85)
+    rg.addColorStop(0, hexA(th.lights.rayColor, 0.32))
+    rg.addColorStop(1, hexA(th.lights.rayColor, 0))
+    ctx.fillStyle = rg
+    ctx.beginPath()
+    ctx.moveTo(rx - w * 0.05, y0)
+    ctx.lineTo(rx + w * 0.05, y0)
+    ctx.lineTo(rx + w * 0.12, y0 + h * 0.85)
+    ctx.lineTo(rx, y0 + h * 0.85)
+    ctx.closePath()
+    ctx.fill()
+  }
+  ctx.globalCompositeOperation = 'source-over'
+
+  // 底砂
+  const sandH = h * 0.2
+  const sy = y0 + h - sandH
+  const sg = ctx.createLinearGradient(0, sy, 0, y0 + h)
+  sg.addColorStop(0, th.sand.top)
+  sg.addColorStop(1, th.sand.bottom)
+  ctx.fillStyle = sg
+  ctx.beginPath()
+  ctx.moveTo(x0, sy + 2)
+  ctx.quadraticCurveTo(x0 + w * 0.3, sy - 2, x0 + w * 0.6, sy + 1)
+  ctx.quadraticCurveTo(x0 + w * 0.85, sy + 3, x0 + w, sy)
+  ctx.lineTo(x0 + w, y0 + h)
+  ctx.lineTo(x0, y0 + h)
+  ctx.closePath()
+  ctx.fill()
+
+  // 造景剪影
+  const baseY = sy + 1
+  for (const d of th.decor) {
+    if (d.kind === 'rock') {
+      const cx = x0 + w * (0.5 + d.x * 0.8)
+      const rr = Math.max(4, d.r * w * 1.1)
+      ctx.fillStyle = d.color
+      ctx.beginPath()
+      ctx.ellipse(cx, baseY, rr, rr * d.squash, 0, Math.PI, 0)
+      ctx.closePath()
+      ctx.fill()
+    } else if (d.kind === 'wood') {
+      const cx = x0 + w * (0.5 + d.x * 0.8)
+      ctx.strokeStyle = '#5c4128'
+      ctx.lineCap = 'round'
+      ctx.lineWidth = Math.max(2, w * 0.035 * d.scale)
+      ctx.beginPath()
+      ctx.moveTo(cx - w * 0.06 * d.scale, baseY)
+      ctx.quadraticCurveTo(cx + w * 0.08 * d.scale, baseY - h * 0.2 * d.scale, cx + w * 0.02 * d.scale, baseY - h * 0.38 * d.scale)
+      ctx.stroke()
+      for (let i = 0; i < d.branches; i++) {
+        ctx.lineWidth = Math.max(1.2, w * 0.02 * d.scale)
+        const by = baseY - h * (0.12 + 0.08 * i) * d.scale
+        const dir = i % 2 === 0 ? 1 : -1
+        ctx.beginPath()
+        ctx.moveTo(cx + w * 0.02 * d.scale, by)
+        ctx.quadraticCurveTo(cx + dir * w * 0.08 * d.scale, by - h * 0.05 * d.scale, cx + dir * w * 0.14 * d.scale, by - h * 0.12 * d.scale)
+        ctx.stroke()
+      }
+    } else if (d.kind === 'coral') {
+      const cx = x0 + w * (0.5 + d.x * 0.8)
+      ctx.strokeStyle = d.color
+      ctx.lineCap = 'round'
+      ctx.lineWidth = Math.max(1.5, w * 0.022 * d.scale)
+      for (let i = 0; i < 5; i++) {
+        const a = -Math.PI / 2 + (i - 2) * 0.38
+        const l = h * 0.24 * d.scale
+        ctx.beginPath()
+        ctx.moveTo(cx, baseY)
+        ctx.quadraticCurveTo(cx + Math.cos(a) * l * 0.5, baseY + Math.sin(a) * l * 0.5, cx + Math.cos(a) * l, baseY + Math.sin(a) * l)
+        ctx.stroke()
+      }
+    } else if (d.kind === 'pebbles') {
+      for (let i = 0; i < Math.min(10, d.n); i++) {
+        ctx.fillStyle = d.colors[i % d.colors.length]
+        ctx.beginPath()
+        ctx.ellipse(x0 + w * (0.08 + rnd() * 0.84), baseY + 1 + rnd() * sandH * 0.4, 2.2, 1.4, 0, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    } else if (d.kind === 'leaf') {
+      for (let i = 0; i < Math.min(8, d.n); i++) {
+        ctx.fillStyle = d.colors[i % d.colors.length]
+        ctx.beginPath()
+        ctx.ellipse(x0 + w * (0.08 + rnd() * 0.84), baseY + 1 + rnd() * sandH * 0.4, 3, 1.6, rnd() * 3, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+  }
+
+  // 水草
+  const plant = th.plants
+  if (plant.kind === 'carpet') {
+    ctx.lineCap = 'round'
+    for (let i = 0; i < 46; i++) {
+      const px = x0 + w * (0.04 + rnd() * 0.92)
+      const ph = 3 + rnd() * 4
+      ctx.strokeStyle = plant.colors[i % plant.colors.length]
+      ctx.lineWidth = 1.2
+      ctx.beginPath()
+      ctx.moveTo(px, sy + 2)
+      ctx.lineTo(px + (rnd() - 0.5) * 2, sy + 2 - ph)
+      ctx.stroke()
+    }
+  } else {
+    ctx.lineCap = 'round'
+    for (const c of plant.clusters) {
+      const cx = x0 + w * (0.5 + c.x * 0.8)
+      for (let i = 0; i < c.n; i++) {
+        const ph = h * (c.h[0] + rnd() * (c.h[1] - c.h[0])) * 0.85
+        const lean = (rnd() - 0.5) * w * 0.08
+        ctx.strokeStyle = plant.colors[Math.floor(rnd() * plant.colors.length)]
+        ctx.lineWidth = plant.kind === 'kelp' ? 2.4 : 1.4
+        ctx.beginPath()
+        ctx.moveTo(cx + (rnd() - 0.5) * w * 0.06, sy + 2)
+        ctx.quadraticCurveTo(cx + lean * 0.4, sy + 2 - ph * 0.6, cx + lean, sy + 2 - ph)
+        ctx.stroke()
+      }
+    }
+  }
+
+  // 玻璃斜向高光
+  const hg = ctx.createLinearGradient(x0, y0, x0 + w * 0.6, y0 + h)
+  hg.addColorStop(0.35, 'rgba(255,255,255,0)')
+  hg.addColorStop(0.45, 'rgba(255,255,255,0.2)')
+  hg.addColorStop(0.55, 'rgba(255,255,255,0)')
+  ctx.fillStyle = hg
+  ctx.fillRect(x0, y0, w, h)
+  ctx.restore()
+
+  // 玻璃边框
+  ctx.strokeStyle = hexA(th.glass.edge, 0.9)
+  ctx.lineWidth = 1.5
+  roundRectPath(ctx, x0, y0, w, h, r)
+  ctx.stroke()
 }

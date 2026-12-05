@@ -1,6 +1,6 @@
 // ---------- 壁纸天气粒子引擎 ----------
 // 全屏 fixed canvas：雨/雪/闪电特效，支持雨雪粒子落到指定 DOM 元素顶边并溅开。
-// 生命周期与 fishtankEngine 同模式：ResizeObserver + visibility + rAF，destroy 释放。
+// 生命周期与鱼缸引擎同模式：ResizeObserver + visibility + rAF，destroy 释放。
 
 export type WeatherFxCondition = 'clear' | 'cloudy' | 'rain' | 'thunder' | 'snow'
 

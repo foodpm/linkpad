@@ -661,7 +661,7 @@ export default function App() {
    setShowCountdownCategorySelect(false)
  }
 
- // 仿真鱼缸组件：预置 1 条锦鲤 + 2 条斑马鱼，后续在卡片内加鱼/换缸/喂食
+ // 仿真鱼缸组件：预置 1 条锦鲤 + 1 条金鱼 + 1 条斑马鱼，后续在卡片设置里换造景/加鱼
  const confirmAddFishtank = (target: string) => {
    const isFreq = target === '__frequent__'
    const mkFish = (species: string) => ({
@@ -675,7 +675,7 @@ export default function App() {
      name: '仿真鱼缸',
      height: 3,
      tankStyle: 'classic',
-     fish: [mkFish('koi'), mkFish('zebrafish'), mkFish('zebrafish')],
+     fish: [mkFish('koi'), mkFish('goldfish'), mkFish('zebrafish')],
      ...(isFreq ? { inFrequent: true } : { category_id: target }),
    }
    void appendWidget(newWidget)
