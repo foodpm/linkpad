@@ -10,18 +10,6 @@ export interface FxSpec {
   clouds?: number
 }
 
-/** 特效中文名（i18n key） */
-export const FX_KIND_NAMES: Record<FxKind, string> = {
-  sun: '晴 · 阳光',
-  stars: '晴夜 · 星空',
-  cloud: '阴 · 云层',
-  fog: '雾',
-  rain: '雨',
-  storm: '雷暴',
-  snow: '雪',
-  hail: '冰雹',
-}
-
 /** 会在浏览器底部积攒的特效 */
 export const ACCUMULATES: Record<FxKind, boolean> = {
   sun: false, stars: false, cloud: false, fog: false, rain: true, storm: true, snow: true, hail: true,

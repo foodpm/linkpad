@@ -42,8 +42,8 @@ import { ClockWidgetCard } from './components/ClockWidget'
 import { SearchWidgetCard } from './components/SearchWidget'
 import { TodoWidgetCard } from './components/TodoWidget'
 import { WeatherWidgetCard } from './components/WeatherWidget'
-// 天气特效组件：全屏特效层 + 独立卡片，按需懒加载
-const WeatherFxWidgetCard = lazy(() => import('./components/weatherfx/WeatherFxWidget').then(m => ({ default: m.WeatherFxWidgetCard })))
+// 天气特效：全屏特效层（开关在「添加组件」弹窗里），按需懒加载
+const WeatherFxHost = lazy(() => import('./components/weatherfx/WeatherFxHost').then(m => ({ default: m.WeatherFxHost })))
 // 鱼缸懒加载：three.js 体积大，拆成独立 chunk，仅首次渲染鱼缸卡片时才下载（开关关闭时用户不会加载这段代码）
 const FishTankWidgetCard = lazy(() => import('./components/fishtank/FishTankWidget').then(m => ({ default: m.FishTankWidgetCard })))
 import DeadLinksModal from './components/DeadLinksModal'
@@ -282,8 +282,6 @@ export default function App() {
   const [showFishtankCategorySelect, setShowFishtankCategorySelect] = useState(false)
   // 天气卡片组件：选分类创建（默认 3 卡，创建后先选城市/自动定位）
   const [showWeatherCardCategorySelect, setShowWeatherCardCategorySelect] = useState(false)
-  // 天气特效组件：选分类创建（卡片内开关 + 自动定位）
-  const [showWeatherFxCategorySelect, setShowWeatherFxCategorySelect] = useState(false)
   const [widgetEditTarget, setWidgetEditTarget] = useState<any>(null)
   // 微信读书组件：新建流程先配置 Key（已配置则跳过）再选分类
   const [showWereadSetup, setShowWereadSetup] = useState(false)
@@ -660,20 +658,16 @@ export default function App() {
    setShowWeatherCardCategorySelect(false)
  }
 
- // 天气特效组件：创建后卡片内自动定位并按天气展示全屏特效
- const confirmAddWeatherFx = (target: string) => {
-   const isFreq = target === '__frequent__'
-   const newWidget = {
-     id: `weatherfx-${Date.now()}`,
-     type: 'weatherfx',
-     name: '天气特效',
-     height: 3,
-     enabled: true,
-     accumulate: true,
-     ...(isFreq ? { inFrequent: true } : { category_id: target }),
+ // 天气特效：一条 weatherfx 记录只驱动全屏特效层（不进网格、没有卡片），开关在「添加组件」弹窗里
+ const weatherFxWidget = widgetList.find((w: any) => w.type === 'weatherfx')
+ const weatherFxOn = !!weatherFxWidget && weatherFxWidget.enabled !== false
+ const toggleWeatherFx = (on: boolean) => {
+   if (!weatherFxWidget) {
+     if (!on) return
+     void appendWidget({ id: 'weatherfx', type: 'weatherfx', name: '天气特效', enabled: true, accumulate: true })
+     return
    }
-   void appendWidget(newWidget)
-   setShowWeatherFxCategorySelect(false)
+   updateWidget(weatherFxWidget.id, { enabled: on })
  }
 
  // 右键「修改分类」：移动组件到其他分类或常用工具
@@ -1432,7 +1426,7 @@ const handleToggleTodo = async (id: string, is_completed: number) => {
   // 分类内组合项（链接 + 组件），按保存的顺序排列（放入常用工具的组件不显示在分类里）
   const getCatItems = (catId: string) => {
     const catTools = toolList.filter((t: any) => t.category_id === catId)
-    const catWidgets = (user ? widgetList : []).filter((w: any) => (w.type === 'stock' || w.type === 'gold' || w.type === 'countdown' || w.type === 'weread' || w.type === 'fishtank' || w.type === 'weatherfx' || w.type === 'todo' || w.type === 'weathercard') && w.category_id === catId && !w.inFrequent && (FISHTANK_ENABLED || w.type !== 'fishtank'))
+    const catWidgets = (user ? widgetList : []).filter((w: any) => (w.type === 'stock' || w.type === 'gold' || w.type === 'countdown' || w.type === 'weread' || w.type === 'fishtank' || w.type === 'todo' || w.type === 'weathercard') && w.category_id === catId && !w.inFrequent && (FISHTANK_ENABLED || w.type !== 'fishtank'))
     const allItems = [...catTools, ...catWidgets]
     const savedOrder = itemOrderRef.current[catId]
     if (savedOrder && savedOrder.length > 0) {
@@ -1476,14 +1470,6 @@ const handleToggleTodo = async (id: string, is_completed: number) => {
       return <Suspense key={item.id} fallback={null}>
         <FishTankWidgetCard widget={item}
           onUpdate={(patch: any) => updateWidget(item.id, patch)}
-          onRemove={() => setWidgetList(prev => prev.filter(x => x.id !== item.id))} onContextMenu={onWidgetCtx} />
-      </Suspense>
-    }
-    if (item.type === 'weatherfx') {
-      return <Suspense key={item.id} fallback={null}>
-        <WeatherFxWidgetCard widget={item}
-          onUpdate={(patch: any) => updateWidget(item.id, patch)}
-          onRelocate={locateWeather}
           onRemove={() => setWidgetList(prev => prev.filter(x => x.id !== item.id))} onContextMenu={onWidgetCtx} />
       </Suspense>
     }
@@ -1568,7 +1554,7 @@ const handleToggleTodo = async (id: string, is_completed: number) => {
     const lockedCatIds = new Set(categoryList.filter((c: any) => c.password && !unlockedCats.has(c.id)).map((c: any) => c.id))
     // 固定前排的小组件（股票/黄金/倒计时），占用常用工具名额
     // 组件属于用户私人数据：未登录不展示（避免 localStorage 缓存泄露）
-    const freqWidgets = (user ? widgetList : []).filter((w: any) => w.inFrequent && (FISHTANK_ENABLED || w.type !== 'fishtank'))
+    const freqWidgets = (user ? widgetList : []).filter((w: any) => w.inFrequent && w.type !== 'weatherfx' && (FISHTANK_ENABLED || w.type !== 'fishtank'))
     // 常用工具行数可在个人中心设置（3 的倍数，桌面 4 列 × N 行）：组件按跨行数占格，剩余格子给链接
     const usedCells = freqWidgets.reduce((s: number, w: any) => s + (w.height || 1), 0)
     const topTools = toolList.filter((t: any) => (t.click_count || 0) > 0 && !lockedCatIds.has(t.category_id))
@@ -1910,6 +1896,15 @@ const handleToggleTodo = async (id: string, is_completed: number) => {
         {/* CRT 壁纸效果：扫描线 + RGB 荫罩 + 暗角 + 轻微闪烁（面板样式开关控制） */}
         {resolvedUrl && crtEffect && !wallpaperHidden && <div className="lp-crt" aria-hidden="true" />}
       </div>
+
+      {/* 天气特效层：开关在「添加组件」弹窗里，这里只负责开启后铺满全屏 */}
+      {weatherFxWidget && (
+        <Suspense fallback={null}>
+          <WeatherFxHost widget={weatherFxWidget}
+            onUpdate={(patch: any) => updateWidget(weatherFxWidget.id, patch)}
+            onRelocate={locateWeather} />
+        </Suspense>
+      )}
 
       {isMobileMenuOpen && (
         <div className="fixed inset-0 bg-white/20 backdrop-blur-sm z-40 lg:hidden" onClick={() => setIsMobileMenuOpen(false)} />
@@ -2823,12 +2818,16 @@ const handleToggleTodo = async (id: string, is_completed: number) => {
                   <span>{t('时间')}</span>
                 </button>
               )}
-              <button onClick={() => { setShowWidgetSelector(false); setShowWeatherFxCategorySelect(true) }}
-                className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-sm text-gray-700 hover:bg-emerald-50 hover:text-emerald-600 transition-all">
+              <div className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-sm text-gray-700">
                 <CloudSun className="w-5 h-5 text-gray-800" />
-                <span>{t('天气特效')}</span>
-                <span className="ml-auto text-xs text-gray-400">{t('按定位天气展示')}</span>
-              </button>
+                <span className="flex-1 truncate">{t('天气特效')}</span>
+                <span className="text-xs text-gray-400">{t('按定位天气展示')}</span>
+                <button onClick={() => toggleWeatherFx(!weatherFxOn)} role="switch" aria-checked={weatherFxOn}
+                  title={weatherFxOn ? t('关闭特效') : t('开启特效')}
+                  className={`relative w-9 h-5 rounded-full transition-colors flex-shrink-0 ${weatherFxOn ? 'bg-emerald-500' : 'bg-gray-200'}`}>
+                  <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${weatherFxOn ? 'left-4' : 'left-0.5'}`} />
+                </button>
+              </div>
             </div>
             <button onClick={() => setShowWidgetSelector(false)} className="w-full mt-3 h-11 rounded-2xl bg-gray-100 text-gray-600 hover:bg-gray-200">{t('取消')}</button>
           </div>
@@ -2999,29 +2998,6 @@ const handleToggleTodo = async (id: string, is_completed: number) => {
               ))}
             </div>
             <button onClick={() => setShowFishtankCategorySelect(false)}
-              className="w-full mt-3 h-11 rounded-2xl bg-gray-100 text-gray-600 hover:bg-gray-200">{t('返回')}</button>
-          </div>
-        </div>
-      )}
-
-      {/* Weather FX Category Select Modal（创建后卡片内自动定位，按天气展示全屏特效） */}
-      {showWeatherFxCategorySelect && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/20 backdrop-blur-sm" onClick={() => setShowWeatherFxCategorySelect(false)} />
-          <div className="relative bg-white rounded-3xl border border-white/60 shadow-xl p-6 w-full max-w-sm mx-4">
-            <ModalTitle icon={CloudSun} title={t('选择分类')} />
-            <p className="text-sm text-gray-500 mb-3">{t('将')} <span className="font-semibold text-gray-700">{t('天气特效')}</span> {t('添加到：')}</p>
-            <div className="space-y-1 max-h-48 overflow-y-auto [&::-webkit-scrollbar]:hidden">
-              <button onClick={() => confirmAddWeatherFx('__frequent__')}
-                className="w-full flex items-center gap-2 px-3 py-2.5 mb-1 rounded-xl text-sm font-medium text-orange-500 hover:bg-orange-50 transition-all">
-                <Star className="w-4 h-4" /> {t('常用工具')}
-              </button>
-              {categoryList.map((cat: any) => (
-                <button key={cat.id} onClick={() => confirmAddWeatherFx(cat.id)}
-                  className="w-full text-left px-3 py-2.5 rounded-xl text-sm text-gray-700 hover:bg-emerald-50 hover:text-emerald-600 transition-all">{t(cat.name)}</button>
-              ))}
-            </div>
-            <button onClick={() => setShowWeatherFxCategorySelect(false)}
               className="w-full mt-3 h-11 rounded-2xl bg-gray-100 text-gray-600 hover:bg-gray-200">{t('返回')}</button>
           </div>
         </div>
@@ -3247,7 +3223,7 @@ function DraggableList({ items, onReorder, children }: {
 /** Shared drag state so cards can be dragged across category grids */
 let gridDragState: { item: any; sourceKey: string } | null = null
 
-const isWidgetItem = (item: any) => item?.type === 'stock' || item?.type === 'gold' || item?.type === 'countdown' || item?.type === 'weread' || item?.type === 'fishtank' || item?.type === 'weatherfx' || item?.type === 'todo' || item?.type === 'weathercard'
+const isWidgetItem = (item: any) => item?.type === 'stock' || item?.type === 'gold' || item?.type === 'countdown' || item?.type === 'weread' || item?.type === 'fishtank' || item?.type === 'todo' || item?.type === 'weathercard'
 
 function DraggableGrid({ items, onReorder, children, disabled, gridKey, onDropExternal, spanOf, clsOf }: {
   items: any[]; onReorder: (list: any[]) => void; children: (item: any, idx: number) => React.ReactNode; disabled?: boolean
