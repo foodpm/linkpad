@@ -396,15 +396,29 @@ export function drawThemePreview(canvas: HTMLCanvasElement, themeId: TankStyle):
       const cx = x0 + w * (0.5 + d.x * 0.8)
       const rr = Math.max(4, d.r * w * 1.1)
       ctx.fillStyle = d.color
-      ctx.beginPath()
-      ctx.ellipse(cx, baseY, rr, rr * d.squash, 0, Math.PI, 0)
-      ctx.closePath()
-      ctx.fill()
+      if (d.shape === 'jagged') {
+        // 嶙峋石：折线轮廓
+        const hh = rr * d.squash * 1.1
+        ctx.beginPath()
+        ctx.moveTo(cx - rr * 0.7, baseY)
+        ctx.lineTo(cx - rr * 0.45, baseY - hh * 0.55)
+        ctx.lineTo(cx - rr * 0.1, baseY - hh)
+        ctx.lineTo(cx + rr * 0.3, baseY - hh * 0.75)
+        ctx.lineTo(cx + rr * 0.62, baseY - hh * 0.3)
+        ctx.lineTo(cx + rr * 0.7, baseY)
+        ctx.closePath()
+        ctx.fill()
+      } else {
+        ctx.beginPath()
+        ctx.ellipse(cx, baseY, rr, rr * d.squash, 0, Math.PI, 0)
+        ctx.closePath()
+        ctx.fill()
+      }
     } else if (d.kind === 'wood') {
       const cx = x0 + w * (0.5 + d.x * 0.8)
-      ctx.strokeStyle = '#5c4128'
+      ctx.strokeStyle = d.color ?? '#5c4128'
       ctx.lineCap = 'round'
-      ctx.lineWidth = Math.max(2, w * 0.035 * d.scale)
+      ctx.lineWidth = Math.max(2, w * (d.trunk ? 0.09 : 0.035) * d.scale)
       ctx.beginPath()
       ctx.moveTo(cx - w * 0.06 * d.scale, baseY)
       ctx.quadraticCurveTo(cx + w * 0.08 * d.scale, baseY - h * 0.2 * d.scale, cx + w * 0.02 * d.scale, baseY - h * 0.38 * d.scale)
@@ -431,6 +445,14 @@ export function drawThemePreview(canvas: HTMLCanvasElement, themeId: TankStyle):
         ctx.quadraticCurveTo(cx + Math.cos(a) * l * 0.5, baseY + Math.sin(a) * l * 0.5, cx + Math.cos(a) * l, baseY + Math.sin(a) * l)
         ctx.stroke()
       }
+    } else if (d.kind === 'moss') {
+      const cx = x0 + w * (0.5 + d.x * 0.8)
+      const rr = Math.max(3, d.r * w * 1.1)
+      ctx.fillStyle = d.color ?? '#3f7a35'
+      ctx.beginPath()
+      ctx.ellipse(cx, baseY, rr, rr * 0.85, 0, Math.PI, 0)
+      ctx.closePath()
+      ctx.fill()
     } else if (d.kind === 'pebbles') {
       for (let i = 0; i < Math.min(10, d.n); i++) {
         ctx.fillStyle = d.colors[i % d.colors.length]
@@ -449,33 +471,81 @@ export function drawThemePreview(canvas: HTMLCanvasElement, themeId: TankStyle):
   }
 
   // 水草
-  const plant = th.plants
-  if (plant.kind === 'carpet') {
-    ctx.lineCap = 'round'
-    for (let i = 0; i < 46; i++) {
-      const px = x0 + w * (0.04 + rnd() * 0.92)
-      const ph = 3 + rnd() * 4
-      ctx.strokeStyle = plant.colors[i % plant.colors.length]
-      ctx.lineWidth = 1.2
-      ctx.beginPath()
-      ctx.moveTo(px, sy + 2)
-      ctx.lineTo(px + (rnd() - 0.5) * 2, sy + 2 - ph)
-      ctx.stroke()
-    }
-  } else {
-    ctx.lineCap = 'round'
-    for (const c of plant.clusters) {
-      const cx = x0 + w * (0.5 + c.x * 0.8)
-      for (let i = 0; i < c.n; i++) {
-        const ph = h * (c.h[0] + rnd() * (c.h[1] - c.h[0])) * 0.85
-        const lean = (rnd() - 0.5) * w * 0.08
-        ctx.strokeStyle = plant.colors[Math.floor(rnd() * plant.colors.length)]
-        ctx.lineWidth = plant.kind === 'kelp' ? 2.4 : 1.4
+  for (const pg of th.plants) {
+    if (pg.kind === 'carpet') {
+      ctx.lineCap = 'round'
+      for (let i = 0; i < 46; i++) {
+        const px = x0 + w * (0.04 + rnd() * 0.92)
+        const ph = 3 + rnd() * 4
+        ctx.strokeStyle = pg.colors[i % pg.colors.length]
+        ctx.lineWidth = 1.2
         ctx.beginPath()
-        ctx.moveTo(cx + (rnd() - 0.5) * w * 0.06, sy + 2)
-        ctx.quadraticCurveTo(cx + lean * 0.4, sy + 2 - ph * 0.6, cx + lean, sy + 2 - ph)
+        ctx.moveTo(px, sy + 2)
+        ctx.lineTo(px + (rnd() - 0.5) * 2, sy + 2 - ph)
         ctx.stroke()
       }
+    } else if (pg.kind === 'broad') {
+      // 宽叶：一丛向外散开的椭圆大叶
+      for (const c of pg.clusters) {
+        const cx = x0 + w * (0.5 + c.x * 0.8)
+        for (let i = 0; i < c.n; i++) {
+          const a = (i / c.n) * Math.PI * 2 + rnd() * 0.5
+          const l = h * (c.h[0] + rnd() * (c.h[1] - c.h[0])) * 0.85
+          ctx.fillStyle = pg.colors[Math.floor(rnd() * pg.colors.length)]
+          ctx.beginPath()
+          ctx.ellipse(cx + Math.cos(a) * l * 0.3, baseY - l * 0.5, Math.max(2, l * 0.15), l * 0.5, Math.cos(a) * 0.5, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+    } else if (pg.kind === 'bonsai') {
+      // 盆景树：短树干 + 枝梢一团细叶
+      for (const c of pg.clusters) {
+        const cx = x0 + w * (0.5 + c.x * 0.8)
+        const by = baseY - (c.y ?? 0) * h * 0.95
+        const th = h * c.h[0] * 0.85
+        ctx.strokeStyle = '#5a3d26'
+        ctx.lineCap = 'round'
+        ctx.lineWidth = 1.6
+        ctx.beginPath()
+        ctx.moveTo(cx, by)
+        ctx.lineTo(cx + 1, by - th * 0.55)
+        ctx.stroke()
+        for (let i = 0; i < 26; i++) {
+          ctx.fillStyle = pg.colors[Math.floor(rnd() * pg.colors.length)]
+          ctx.beginPath()
+          ctx.ellipse(cx + (rnd() - 0.5) * w * 0.2, by - th * 0.55 - rnd() * th * 0.5, 2.6, 1.5, rnd() * 3, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+    } else {
+      ctx.lineCap = 'round'
+      for (const c of pg.clusters) {
+        const cx = x0 + w * (0.5 + c.x * 0.8)
+        for (let i = 0; i < c.n; i++) {
+          const ph = h * (c.h[0] + rnd() * (c.h[1] - c.h[0])) * 0.85
+          const lean = (rnd() - 0.5) * w * 0.08
+          ctx.strokeStyle = pg.colors[Math.floor(rnd() * pg.colors.length)]
+          ctx.lineWidth = pg.kind === 'kelp' ? 2.4 : 1.4
+          ctx.beginPath()
+          ctx.moveTo(cx + (rnd() - 0.5) * w * 0.06, sy + 2)
+          ctx.quadraticCurveTo(cx + lean * 0.4, sy + 2 - ph * 0.6, cx + lean, sy + 2 - ph)
+          ctx.stroke()
+        }
+      }
+    }
+  }
+
+  // 氧气泵：气石 + 一串上升的气泡
+  {
+    const px = x0 + w * (0.5 + th.pump.x * 0.8)
+    ctx.fillStyle = '#4a5056'
+    ctx.fillRect(px - 2, baseY - 4, 4, 4)
+    ctx.fillStyle = 'rgba(255,255,255,0.75)'
+    for (let i = 0; i < 9; i++) {
+      const by = baseY - 6 - (i / 9) * (baseY - y0 - 10)
+      ctx.beginPath()
+      ctx.arc(px + Math.sin(i * 1.7) * 1.6, by, 1 + (i % 3) * 0.4, 0, Math.PI * 2)
+      ctx.fill()
     }
   }
 

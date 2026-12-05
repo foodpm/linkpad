@@ -1,7 +1,7 @@
 // 鱼缸设置：换造景 / 换小鱼（物种 + 数量）/ 喂食与饥饿度
 import React, { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Cookie, Fish, Minus, Plus, X } from 'lucide-react'
+import { Check, Cookie, Fish, Lock, Minus, Plus, Unlock, X } from 'lucide-react'
 import { useT } from '../../i18n'
 import {
   MAX_FISH, SPECIES_LIST, SPECIES_NAMES, TANK_STYLE_NAMES, TANK_STYLE_ORDER,
@@ -12,13 +12,15 @@ import { drawFishPreview, drawThemePreview } from './fishPreview2d'
 interface Props {
   widget: FishTankWidgetData
   onUpdate: (patch: Partial<FishTankWidgetData>) => void
+  /** 固定 / 取消固定当前视角 */
+  onToggleLock: () => void
   onFeed: () => void
   onClose: () => void
 }
 
-export function FishTankSettingsModal({ widget, onUpdate, onFeed, onClose }: Props) {
+export function FishTankSettingsModal({ widget, onUpdate, onToggleLock, onFeed, onClose }: Props) {
   const t = useT()
-  const { tankStyle, fish, lastFed } = normalizeWidgetData(widget)
+  const { tankStyle, fish, lastFed, viewLocked } = normalizeWidgetData(widget)
   const themeRefs = useRef<(HTMLCanvasElement | null)[]>([])
   const fishRefs = useRef<(HTMLCanvasElement | null)[]>([])
   const hunger = hungerFromLastFed(lastFed)
@@ -147,6 +149,21 @@ export function FishTankSettingsModal({ widget, onUpdate, onFeed, onClose }: Pro
           <button onClick={onFeed}
             className="flex items-center gap-1.5 px-3 h-8 rounded-xl bg-cyan-500 text-white text-[12px] font-medium hover:bg-cyan-600 transition-colors flex-shrink-0">
             <Cookie className="w-3.5 h-3.5" /> {t('喂食')}
+          </button>
+        </div>
+
+        {/* 视角 */}
+        <div className="mt-4 px-3 py-2.5 rounded-2xl bg-white/70 ring-1 ring-black/[0.04] flex items-center gap-3">
+          <div className="flex-1 min-w-0">
+            <p className="text-[12px] text-gray-700">{t('视角')}</p>
+            <p className="text-[10px] text-gray-400 truncate">{viewLocked ? t('已固定当前视角') : t('松手后自动回正')}</p>
+          </div>
+          <button onClick={onToggleLock}
+            className={`flex items-center gap-1.5 px-3 h-8 rounded-xl text-[12px] font-medium transition-colors flex-shrink-0 ${viewLocked
+              ? 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              : 'bg-cyan-50 text-cyan-600 ring-1 ring-cyan-200 hover:bg-cyan-100'}`}>
+            {viewLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+            {viewLocked ? t('取消固定') : t('固定当前视角')}
           </button>
         </div>
 

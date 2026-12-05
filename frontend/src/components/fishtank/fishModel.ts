@@ -123,6 +123,42 @@ function bodyColorTexture(col: { top: string; mid: string; belly: string }, patt
   ir.addColorStop(1, 'rgba(120,225,205,0)')
   ctx.fillStyle = ir
   ctx.fillRect(0, h * 0.08, w, h * 0.36)
+  // 鳞片：错位叠瓦状暗弧 + 亮边（越靠头越淡，头部无鳞）
+  const sCols = 14, sRows = 12
+  const sw = w / sCols, sh = h / sRows
+  ctx.lineWidth = 1.2
+  for (let r = 0; r < sRows; r++) {
+    const off = (r % 2) * sw * 0.5
+    for (let c = 0; c < sCols; c++) {
+      const x = c * sw + off + sw * 0.5, y = (r + 0.5) * sh
+      if (x > w * 0.76 || x < w * 0.03) continue
+      const fade = 0.3 + 0.7 * Math.min(1, (w * 0.76 - x) / (w * 0.28))
+      ctx.globalAlpha = 0.34 * fade
+      ctx.strokeStyle = '#000000'
+      ctx.beginPath(); ctx.arc(x, y, sh * 0.62, 0.6 * Math.PI, 1.4 * Math.PI); ctx.stroke()
+      ctx.globalAlpha = 0.2 * fade
+      ctx.strokeStyle = '#ffffff'
+      ctx.beginPath(); ctx.arc(x - 1.2, y, sh * 0.6, 0.65 * Math.PI, 1.35 * Math.PI); ctx.stroke()
+    }
+  }
+  // 侧线：体侧中上部一道细线
+  ctx.globalAlpha = 0.16
+  ctx.strokeStyle = '#000000'
+  ctx.lineWidth = 1.5
+  ctx.beginPath(); ctx.moveTo(w * 0.1, h * 0.42); ctx.lineTo(w * 0.76, h * 0.44); ctx.stroke()
+  // 鳃盖：头部后方一道弧形暗线 + 亮边
+  ctx.globalAlpha = 0.32
+  ctx.lineWidth = 2
+  ctx.beginPath(); ctx.arc(w * 0.83, h * 0.5, h * 0.28, 0.62 * Math.PI, 1.38 * Math.PI); ctx.stroke()
+  ctx.globalAlpha = 0.2
+  ctx.strokeStyle = '#ffffff'
+  ctx.beginPath(); ctx.arc(w * 0.845, h * 0.5, h * 0.28, 0.66 * Math.PI, 1.34 * Math.PI); ctx.stroke()
+  // 嘴：吻端一道短暗缝
+  ctx.globalAlpha = 0.5
+  ctx.strokeStyle = '#000000'
+  ctx.lineWidth = 2
+  ctx.beginPath(); ctx.moveTo(w * 0.995, h * 0.52); ctx.lineTo(w * 0.95, h * 0.56); ctx.stroke()
+  ctx.globalAlpha = 1
   // 花纹
   if (pattern === 'patches') {
     ctx.globalAlpha = 0.85
@@ -220,6 +256,11 @@ export interface Species3D {
   colors: { top: string; mid: string; belly: string; fin: string; finVein: string; iris: string }
   /** 巡游速度（px/s，引擎里按缸宽归一化） */
   speed: [number, number]
+  /** 小型鱼成群游动 */
+  school?: boolean
+  /** 体型瘦身系数：轮廓表偏圆时用它压扁体高 / 体宽，让鱼更像真鱼 */
+  sy?: number
+  sz?: number
 }
 
 export const SPECIES3D: Record<FishSpecies, Species3D> = {
@@ -232,7 +273,7 @@ export const SPECIES3D: Record<FishSpecies, Species3D> = {
     tail: 'veil', tailScale: 0.9, dorsal: 0.30,
     pattern: 'plain',
     colors: { top: '#f2791f', mid: '#ff9a3c', belly: '#ffe6b0', fin: '#ffb45e', finVein: '#e06a20', iris: '#2a1a10' },
-    speed: [10, 20],
+    speed: [10, 20], sy: 0.85, sz: 0.82,
   },
   koi: {
     size: 1.15,
@@ -242,7 +283,7 @@ export const SPECIES3D: Record<FishSpecies, Species3D> = {
     tail: 'fan', tailScale: 0.95, dorsal: 0.2,
     pattern: 'patches', vein: '#e8482f',
     colors: { top: '#efe9dc', mid: '#fbf7ee', belly: '#ffffff', fin: '#f4ded0', finVein: '#d8a878', iris: '#2a1a10' },
-    speed: [16, 28],
+    speed: [16, 28], sy: 0.62, sz: 0.6,
   },
   guppy: {
     size: 0.6,
@@ -252,7 +293,7 @@ export const SPECIES3D: Record<FishSpecies, Species3D> = {
     tail: 'fan', tailScale: 0.85, dorsal: 0.28,
     pattern: 'hstripe', vein: '#8f5cff',
     colors: { top: '#8fa4c4', mid: '#cfd8e6', belly: '#eef2f7', fin: '#ff6fa5', finVein: '#8f5cff', iris: '#2a1a10' },
-    speed: [26, 46],
+    speed: [26, 46], school: true, sy: 0.72, sz: 0.68,
   },
   angelfish: {
     size: 0.9,
@@ -262,7 +303,7 @@ export const SPECIES3D: Record<FishSpecies, Species3D> = {
     tail: 'triangle', tailScale: 0.9, dorsal: 1.15,
     pattern: 'vstripe', vein: '#2a3238',
     colors: { top: '#d7e0e8', mid: '#eef3f6', belly: '#fbfdfe', fin: '#dbe4ea', finVein: '#8a97a3', iris: '#2a1a10' },
-    speed: [9, 16],
+    speed: [9, 16], sy: 0.9, sz: 0.9,
   },
   zebrafish: {
     size: 0.5,
@@ -272,7 +313,7 @@ export const SPECIES3D: Record<FishSpecies, Species3D> = {
     tail: 'fork', tailScale: 0.9, dorsal: 0.18,
     pattern: 'hstripe', vein: '#3a6ea8',
     colors: { top: '#b8c8d8', mid: '#dfe9f2', belly: '#f2f7fb', fin: '#cfdbe6', finVein: '#7f9ab5', iris: '#2a1a10' },
-    speed: [32, 52],
+    speed: [32, 52], school: true, sy: 0.72, sz: 0.7,
   },
   betta: {
     size: 0.75,
@@ -282,7 +323,7 @@ export const SPECIES3D: Record<FishSpecies, Species3D> = {
     tail: 'veil', tailScale: 1.0, dorsal: 0.5,
     pattern: 'plain',
     colors: { top: '#a8243c', mid: '#c2334d', belly: '#d95f70', fin: '#d94f66', finVein: '#8c1f33', iris: '#2a1a10' },
-    speed: [7, 13],
+    speed: [7, 13], sy: 0.7, sz: 0.7,
   },
   clownfish: {
     size: 0.65,
@@ -292,7 +333,7 @@ export const SPECIES3D: Record<FishSpecies, Species3D> = {
     tail: 'fan', tailScale: 0.85, dorsal: 0.26,
     pattern: 'clown',
     colors: { top: '#ee7222', mid: '#ff8c33', belly: '#ffa356', fin: '#f28040', finVein: '#c05515', iris: '#2a1a10' },
-    speed: [14, 26],
+    speed: [14, 26], sy: 0.76, sz: 0.7,
   },
   neon: {
     size: 0.45,
@@ -302,7 +343,7 @@ export const SPECIES3D: Record<FishSpecies, Species3D> = {
     tail: 'fork', tailScale: 0.8, dorsal: 0.16,
     pattern: 'neon', vein: '#3ee6ff',
     colors: { top: '#a8c4d4', mid: '#d8e8f0', belly: '#f0f7fb', fin: '#c8d8e2', finVein: '#6f97b0', iris: '#2a1a10' },
-    speed: [28, 46],
+    speed: [28, 46], school: true, sy: 0.7, sz: 0.68,
   },
 }
 
@@ -352,16 +393,17 @@ function makeWaveMaterial(base: THREE.Material, opts: WaveOpts, phase: number, u
 
 /** 参数化身体：沿脊柱放样椭圆截面 */
 function buildBodyGeometry(sp: Species3D, len: number): THREE.BufferGeometry {
-  const NA = 44, NR = 22
+  const NA = 56, NR = 28
+  const sy = sp.sy ?? 1, sz = sp.sz ?? 1
   const pos: number[] = []
   const uv: number[] = []
   const index: number[] = []
   for (let i = 0; i <= NA; i++) {
     const s = i / NA
     const x = -len * 0.5 + len * s
-    const hTop = sampleKeys(sp.top, s) * len
-    const hBot = sampleKeys(sp.bot, s) * len
-    const hw = sampleKeys(sp.wid, s) * len
+    const hTop = sampleKeys(sp.top, s) * len * sy
+    const hBot = sampleKeys(sp.bot, s) * len * sy
+    const hw = sampleKeys(sp.wid, s) * len * sz
     for (let j = 0; j <= NR; j++) {
       const a = (j / NR) * Math.PI * 2
       const sa = Math.sin(a)
@@ -446,46 +488,61 @@ export interface FishRig {
   group: THREE.Group
   len: number
   tailBase: THREE.Group
+  /** 身体材质（引擎按游速调节摆动幅度）与基准幅度 */
+  bodyMat: THREE.Material
+  bodyAmp: number
 }
 
-/** 生成一条鱼（身体 + 眼 + 背鳍/臀鳍/胸鳍/尾鳍）。len 为体长（世界单位） */
+/** 生成一条鱼（身体 + 眼 + 背鳍/臀鳍/胸鳍/腹鳍/尾鳍）。len 为体长（世界单位） */
 export function buildFish(species: FishSpecies, len: number, seed: number, uTime: { value: number }): FishRig {
   const sp = SPECIES3D[species] ?? SPECIES3D.goldfish
   const group = new THREE.Group()
+  // 轮廓采样（已含瘦身系数），眼睛与各鳍都跟着体型走
+  const sy = sp.sy ?? 1, sz = sp.sz ?? 1
+  const topAt = (s: number) => sampleKeys(sp.top, s) * len * sy
+  const botAt = (s: number) => sampleKeys(sp.bot, s) * len * sy
+  const widAt = (s: number) => sampleKeys(sp.wid, s) * len * sz
 
   // 身体
   const bodyGeo = buildBodyGeometry(sp, len)
   const colorMap = bodyColorTexture(sp.colors, sp.pattern, seed, sp.vein)
   const bodyMat = new THREE.MeshPhysicalMaterial({
-    map: colorMap, normalMap: scaleNormal(), normalScale: new THREE.Vector2(0.38, 0.38),
-    roughness: 0.45, metalness: 0.0, clearcoat: 0.25, clearcoatRoughness: 0.55,
-    sheen: 0.8, sheenColor: new THREE.Color(sp.colors.mid), envMapIntensity: 0.9,
-    iridescence: 0.3, iridescenceIOR: 1.3,
+    map: colorMap, normalMap: scaleNormal(), normalScale: new THREE.Vector2(0.7, 0.7),
+    roughness: 0.4, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.45,
+    sheen: 0.9, sheenColor: new THREE.Color(sp.colors.mid), envMapIntensity: 1.0,
+    iridescence: 0.35, iridescenceIOR: 1.3,
   })
-  makeWaveMaterial(bodyMat, { amp: 0.012 * len, freq: 9, k: 7 / len, axis: 'z', driveU: -1, ampBase: 0.12 }, 0, uTime)
+  const bodyAmp = 0.012 * len
+  makeWaveMaterial(bodyMat, { amp: bodyAmp, freq: 9, k: 7 / len, axis: 'z', driveU: -1, ampBase: 0.12 }, 0, uTime)
   const body = new THREE.Mesh(bodyGeo, bodyMat)
   body.castShadow = true
   group.add(body)
 
-  // 眼睛
-  const eyeGeo = new THREE.SphereGeometry(len * 0.052, 12, 10)
-  const eyeMat = new THREE.MeshPhysicalMaterial({ color: sp.colors.iris, roughness: 0.15, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.1 })
-  const pupilGeo = new THREE.SphereGeometry(len * 0.03, 10, 8)
-  const pupilMat = new THREE.MeshPhysicalMaterial({ color: 0x050505, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.05 })
+  // 眼睛：虹膜 + 瞳孔 + 高光点（高光让鱼"活"起来）
+  const eyeR = len * 0.043
+  const eyeGeo = new THREE.SphereGeometry(eyeR, 14, 12)
+  const eyeMat = new THREE.MeshPhysicalMaterial({ color: sp.colors.iris, roughness: 0.12, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.08 })
+  const pupilGeo = new THREE.SphereGeometry(eyeR * 0.6, 12, 10)
+  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x050505 })
+  const glintGeo = new THREE.SphereGeometry(eyeR * 0.24, 8, 6)
+  const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff })
   const eyeX = len * 0.36
-  const eyeY = sampleKeys(sp.top, 0.86) * len * 0.55
-  const eyeZ = sampleKeys(sp.wid, 0.86) * len * 0.82
+  const eyeY = topAt(0.86) * 0.55
+  const eyeZ = widAt(0.86) * 0.82
   for (const sgn of [1, -1]) {
     const eye = new THREE.Mesh(eyeGeo, eyeMat)
     eye.position.set(eyeX, eyeY, sgn * eyeZ)
     const pupil = new THREE.Mesh(pupilGeo, pupilMat)
-    pupil.position.set(len * 0.028, len * 0.004, sgn * len * 0.03)
+    pupil.position.set(len * 0.028, len * 0.004, sgn * len * 0.032)
     eye.add(pupil)
+    const glint = new THREE.Mesh(glintGeo, glintMat)
+    glint.position.set(len * 0.04, len * 0.028, sgn * len * 0.04)
+    eye.add(glint)
     group.add(eye)
   }
 
   // 背鳍
-  const dorsalTop = sampleKeys(sp.top, 0.55) * len
+  const dorsalTop = topAt(0.55)
   const dorsalH = sp.dorsal * len
   if (dorsalH > 0.01) {
     const bd = [
@@ -503,7 +560,7 @@ export function buildFish(species: FishSpecies, len: number, seed: number, uTime
   }
 
   // 臀鳍
-  const analBot = -sampleKeys(sp.bot, 0.28) * len
+  const analBot = -botAt(0.28)
   if (dorsalH > 0.01) {
     const pts = [
       [-len * 0.05, analBot], [-len * 0.22, analBot - dorsalH * 0.5], [-len * 0.34, analBot + len * 0.01],
@@ -519,8 +576,8 @@ export function buildFish(species: FishSpecies, len: number, seed: number, uTime
   }
 
   // 胸鳍（左右，快速摆动）
-  const pecTop = sampleKeys(sp.top, 0.72) * len
-  const pecW = sampleKeys(sp.wid, 0.72) * len
+  const pecTop = topAt(0.72)
+  const pecW = widAt(0.72)
   for (const sgn of [1, -1]) {
     const pts = [
       [0, 0], [len * 0.06, -len * 0.05], [len * 0.11, -len * 0.02], [len * 0.1, len * 0.03],
@@ -533,6 +590,25 @@ export function buildFish(species: FishSpecies, len: number, seed: number, uTime
     const mesh = new THREE.Mesh(buildFinGeometry(pts, [0, 0]), m)
     mesh.position.set(len * 0.22, pecTop * 0.2, sgn * pecW * 0.9)
     mesh.rotation.z = -0.2 * sgn
+    mesh.renderOrder = 3
+    group.add(mesh)
+  }
+
+  // 腹鳍（左右，垂在腹下、略向外张）
+  const pelBot = -botAt(0.42)
+  const pelW = widAt(0.42)
+  for (const sgn of [1, -1]) {
+    const pts = [
+      [0, 0], [-len * 0.1, -len * 0.065], [-len * 0.145, -len * 0.02], [-len * 0.05, len * 0.006],
+    ] as [number, number][]
+    const tex = finTexture(sp.colors.fin, sp.colors.finVein, seed + 4)
+    const m = makeWaveMaterial(
+      new THREE.MeshPhysicalMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 0.6, opacity: 0.55 }),
+      { amp: len * 0.012, freq: 3, k: 8 / len, axis: 'y', driveU: 1, ampBase: 0.15 }, 0.9 * sgn, uTime,
+    )
+    const mesh = new THREE.Mesh(buildFinGeometry(pts, [0, 0]), m)
+    mesh.position.set(len * 0.1, pelBot + len * 0.012, sgn * pelW * 0.55)
+    mesh.rotation.x = sgn * 0.35
     mesh.renderOrder = 3
     group.add(mesh)
   }
@@ -563,7 +639,7 @@ export function buildFish(species: FishSpecies, len: number, seed: number, uTime
   }
   group.add(tailBase)
 
-  return { group, len, tailBase }
+  return { group, len, tailBase, bodyMat, bodyAmp }
 }
 
 /** 释放一条鱼的全部几何 / 材质 / 贴图 */

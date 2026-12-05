@@ -1,7 +1,7 @@
-// 仿真鱼缸 3D 引擎：生命周期 + 鱼行为 + 鱼食/气泡 + 拖拽旋转 + 点击喂食
+// 仿真鱼缸 3D 引擎：生命周期 + 鱼行为 + 氧气泵气泡/水流 + 鱼食 + 拖拽旋转/视角锁定 + 点击喂食
 // 画布透明（alpha），鱼缸直接浮在首页壁纸上，不画任何房间场景
 import * as THREE from 'three'
-import { HUNGER_S, MAX_FISH, THEMES, clamp, type FishConfig, type TankStyle } from './types'
+import { HUNGER_S, MAX_FISH, THEMES, clamp, type FishConfig, type FishSpecies, type TankStyle } from './types'
 import { SPECIES3D, buildFish, disposeFish, type FishRig } from './fishModel'
 import { CAMERA, FIT_BOX, TANK_IN, WATER_H, buildTank, envTexture, fitDistance, type TankScene } from './tankScene'
 
@@ -12,6 +12,8 @@ const EL_MIN = 0.08
 const EL_MAX = 1.2
 const DRAG_PX = 4             // 指针移动超过即视为拖拽
 const CLICK_MS = 500          // 按下到抬起超过即不算点击
+const PUMP_BUBBLES = 64       // 氧气泵气泡柱的气泡数
+const PUMP_COL_R = 0.075      // 气泡柱半径（鱼会避开）
 
 let activeRenderers = 0
 
@@ -21,17 +23,23 @@ export interface EngineOptions {
   theme: TankStyle
   fish: FishConfig[]
   lastFed: number
+  /** 初始视角（locked 时保持不回正） */
+  view: { locked: boolean; az: number; el: number }
   /** 投食时回调（组件据此更新 lastFed） */
   onFeed: () => void
+  /** 锁定状态下拖动结束回调（组件据此持久化新视角） */
+  onViewChange: (az: number, el: number) => void
   /** WebGL 不可用 / 超出上下文预算 */
   onFail: (reason: FailReason) => void
 }
 
 interface FishRuntime {
   id: string
+  species: FishSpecies
   rig: FishRig
   vmax: number
   cruise: number
+  school: boolean
   x: number; y: number; z: number
   vx: number; vy: number; vz: number
   tx: number; ty: number; tz: number
@@ -42,6 +50,8 @@ interface FishRuntime {
   /** 发现食物后的反应时刻（0=未锁定），形成错峰取食 */
   reactAt: number
 }
+
+interface Ripple { mesh: THREE.Mesh; born: number; max: number; opacity: number }
 
 export class FishTankEngine {
   private host: HTMLElement
@@ -59,7 +69,7 @@ export class FishTankEngine {
   private foodPool: THREE.Mesh[] = []
   private bubbles: { mesh: THREE.Mesh; vy: number; phase: number; born: number }[] = []
   private bubblePool: THREE.Mesh[] = []
-  private ripples: { mesh: THREE.Mesh; born: number }[] = []
+  private ripples: Ripple[] = []
   private ripplePool: THREE.Mesh[] = []
   private uTime = { value: 0 }
   private hunger = 0
@@ -74,6 +84,7 @@ export class FishTankEngine {
   private reducedMotion = false
   private skipFrame = false
   private bubbleAcc = 0
+  private pumpRippleAcc = 0
   private W = 1
   private H = 1
   // 相机（绕缸体转）
@@ -82,6 +93,7 @@ export class FishTankEngine {
   private azT = CAMERA.az0
   private elT = CAMERA.el0
   private dist = 0
+  private locked = false
   private lastInteract = -10
   // 指针
   private pressing = false
@@ -97,8 +109,12 @@ export class FishTankEngine {
   private foodGeo = new THREE.SphereGeometry(0.008, 6, 5)
   private foodMat = new THREE.MeshStandardMaterial({ color: 0xb98a4a, roughness: 0.85, metalness: 0 })
   private bubbleGeo = new THREE.SphereGeometry(1, 8, 6)
-  private bubbleMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.02, metalness: 0, transparent: true, opacity: 0.22, clearcoat: 1, envMapIntensity: 2 })
+  private bubbleMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.02, metalness: 0, transparent: true, opacity: 0.5, clearcoat: 1, envMapIntensity: 2.4 })
   private rippleGeo = new THREE.RingGeometry(0.8, 1, 24)
+  // 氧气泵气泡柱：一个 InstancedMesh
+  private pumpMesh: THREE.InstancedMesh | null = null
+  private pumpState = new Float32Array(PUMP_BUBBLES * 6) // x, y, z, vy, phase, size
+  private pumpM4 = new THREE.Matrix4()
   private ro: ResizeObserver | null = null
   private io: IntersectionObserver | null = null
   private raycaster = new THREE.Raycaster()
@@ -145,9 +161,17 @@ export class FishTankEngine {
     this.scene.fog = this.fog
     this.scene.add(this.fishGroup)
 
+    // 氧气泵气泡柱
+    this.pumpMesh = new THREE.InstancedMesh(this.bubbleGeo, this.bubbleMat, PUMP_BUBBLES)
+    this.pumpMesh.renderOrder = 3
+    this.pumpMesh.frustumCulled = false
+    this.scene.add(this.pumpMesh)
+
     this.setLastFed(opts.lastFed)
     this.rebuildTank()
+    this.resetPumpBubbles()
     this.setFish(opts.fish)
+    this.setView(opts.view.az, opts.view.el, opts.view.locked)
 
     this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
     this.docHidden = document.hidden
@@ -178,6 +202,7 @@ export class FishTankEngine {
     if (theme === this.theme && this.tank) return
     this.theme = theme
     this.rebuildTank()
+    this.resetPumpBubbles()
     this.placeFish()
   }
 
@@ -203,6 +228,21 @@ export class FishTankEngine {
   setLastFed(ts: number): void {
     if (!ts) return
     this.hunger = Math.max(this.hunger, clamp((Date.now() - ts) / 1000 / HUNGER_S, 0, 1))
+  }
+
+  /** 视角：locked=true 时保持给定视角不再回正（拖动后仍可继续调整） */
+  setView(az: number, el: number, locked: boolean): void {
+    if (this.destroyed) return
+    this.locked = locked
+    if (locked) {
+      this.az = this.azT = az
+      this.el = this.elT = clamp(el, EL_MIN, EL_MAX)
+      this.lastInteract = this.t
+    }
+  }
+
+  getView(): { az: number; el: number } {
+    return { az: this.az, el: this.el }
   }
 
   /** 随机位置投食（设置面板 / 喂食按钮用） */
@@ -237,6 +277,8 @@ export class FishTankEngine {
     this.foodGeo.dispose(); this.foodMat.dispose()
     this.bubbleGeo.dispose(); this.bubbleMat.dispose()
     this.rippleGeo.dispose()
+    this.pumpMesh?.dispose()
+    this.pumpMesh = null
 
     if (this.tank) {
       this.scene.remove(this.tank.group)
@@ -339,6 +381,64 @@ export class FishTankEngine {
     return (this.tank ? this.tank.sandTop : TANK_IN.yFloor + 0.1) + 0.04
   }
 
+  // ---- 内部：氧气泵 ----
+
+  /** 气泡从气石表面出生，沿柱体上升，越高越散、越大 */
+  private resetPumpBubbles(): void {
+    const p = this.tank?.pump
+    const s = this.pumpState
+    for (let i = 0; i < PUMP_BUBBLES; i++) {
+      const o = i * 6
+      const a = Math.random() * Math.PI * 2, r = Math.random() * 0.014
+      s[o] = (p?.x ?? 0) + Math.cos(a) * r
+      s[o + 1] = (p?.y ?? 0) + Math.random() * (TANK_IN.waterTop - (p?.y ?? 0))
+      s[o + 2] = (p?.z ?? 0) + Math.sin(a) * r
+      s[o + 3] = 0.2 + Math.random() * 0.16
+      s[o + 4] = Math.random() * Math.PI * 2
+      s[o + 5] = 0.005 + Math.random() * 0.006
+    }
+  }
+
+  private updatePump(dt: number): void {
+    if (!this.pumpMesh || !this.tank) return
+    const p = this.tank.pump
+    const s = this.pumpState
+    const top = TANK_IN.waterTop - 0.008
+    const span = Math.max(0.01, top - p.y)
+    const m4 = this.pumpM4
+    for (let i = 0; i < PUMP_BUBBLES; i++) {
+      const o = i * 6
+      let x = s[o], y = s[o + 1], z = s[o + 2]
+      const ph = s[o + 4]
+      y += s[o + 3] * dt
+      // 上升时左右摇摆并逐渐散开
+      const prog = (y - p.y) / span
+      x += Math.sin(this.t * 7 + ph) * 0.05 * dt + (x - p.x) * 0.5 * dt
+      z += Math.cos(this.t * 6 + ph * 1.3) * 0.05 * dt + (z - p.z) * 0.5 * dt
+      if (y > top) {
+        // 到达水面：破裂，回到气石重新出生
+        const a = Math.random() * Math.PI * 2, r = Math.random() * 0.014
+        x = p.x + Math.cos(a) * r
+        y = p.y + Math.random() * 0.02
+        z = p.z + Math.sin(a) * r
+        s[o + 3] = 0.2 + Math.random() * 0.16
+      }
+      s[o] = x; s[o + 1] = y; s[o + 2] = z
+      const size = s[o + 5] * (1 + prog * 0.8)
+      m4.makeScale(size, size, size)
+      m4.setPosition(x, y, z)
+      this.pumpMesh.setMatrixAt(i, m4)
+    }
+    this.pumpMesh.instanceMatrix.needsUpdate = true
+
+    // 气泡柱顶破水面：持续的小涟漪
+    this.pumpRippleAcc += dt
+    if (this.pumpRippleAcc > 0.22 && this.ripples.length < 6) {
+      this.pumpRippleAcc = 0
+      this.spawnRipple(p.x + (Math.random() - 0.5) * 0.05, p.z + (Math.random() - 0.5) * 0.05, 0.035 + Math.random() * 0.03, 0.32)
+    }
+  }
+
   // ---- 内部：鱼 ----
 
   private makeFish(cfg: FishConfig): FishRuntime {
@@ -350,9 +450,11 @@ export class FishTankEngine {
     this.fishGroup.add(rig.group)
     return {
       id: cfg.id,
+      species: cfg.species,
       rig,
       vmax: sp.speed[1] * speedScale * (0.9 + Math.random() * 0.3),
       cruise: (sp.speed[0] + Math.random() * (sp.speed[1] - sp.speed[0]) * 0.5) * speedScale,
+      school: !!sp.school,
       x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
       tx: 0, ty: 0, tz: 0, retarget: 0, pulse: 0,
       appetite: 0.15 + Math.random() * 0.85,
@@ -409,6 +511,8 @@ export class FishTankEngine {
     const quick = performance.now() - this.downTs < CLICK_MS
     if (!wasDragging && quick) this.feedAtClient(e.clientX, e.clientY)
     this.lastInteract = this.t
+    // 锁定状态下把新视角交给组件持久化
+    if (wasDragging && this.locked) this.opts.onViewChange(this.azT, this.elT)
   }
 
   private onPointerCancel = (): void => {
@@ -474,21 +578,21 @@ export class FishTankEngine {
       this.scene.add(mesh)
       this.food.push({ mesh, vy: 0.05 + Math.random() * 0.06, settledAt: null })
     }
-    this.spawnRipple(x, z)
+    this.spawnRipple(x, z, 0.12, 0.5)
     this.hunger = Math.max(this.hunger, 0.7)
     this.opts.onFeed()
   }
 
-  private spawnRipple(x: number, z: number): void {
+  private spawnRipple(x: number, z: number, max: number, opacity: number): void {
     const mesh = this.ripplePool.pop() || new THREE.Mesh(this.rippleGeo, new THREE.MeshBasicMaterial({
-      color: '#ffffff', transparent: true, opacity: 0.5, depthWrite: false, fog: false, side: THREE.DoubleSide, toneMapped: false,
+      color: '#ffffff', transparent: true, opacity, depthWrite: false, fog: false, side: THREE.DoubleSide, toneMapped: false,
     }))
     mesh.position.set(x, TANK_IN.waterTop + 0.002, z)
     mesh.rotation.set(-Math.PI / 2, 0, 0)
-    mesh.scale.setScalar(0.02)
+    mesh.scale.setScalar(max * 0.17)
     mesh.renderOrder = 5
     this.scene.add(mesh)
-    this.ripples.push({ mesh, born: this.t })
+    this.ripples.push({ mesh, born: this.t, max, opacity })
   }
 
   private spawnBubble(): void {
@@ -506,7 +610,8 @@ export class FishTankEngine {
   private update(dt: number): void {
     this.uTime.value = this.t
     this.hunger = Math.min(1, this.hunger + dt / HUNGER_S)
-    this.tank?.update(this.t, this.az)
+    this.tank?.update(this.t, this.az, dt)
+    this.updatePump(dt)
 
     // 鱼食：下沉 → 落底 → 11s 后淡出回收
     const floor = this.yBot() - 0.01
@@ -529,9 +634,9 @@ export class FishTankEngine {
 
     for (const f of this.fish) this.updateFish(f, dt)
 
-    // 气泡
+    // 零星气泡（底砂里偶尔冒出的）
     this.bubbleAcc += dt * THEMES[this.theme].bubbles.rate
-    while (this.bubbleAcc > 1 && this.bubbles.length < 14) {
+    while (this.bubbleAcc > 1 && this.bubbles.length < 10) {
       this.bubbleAcc -= 1
       this.spawnBubble()
     }
@@ -549,7 +654,7 @@ export class FishTankEngine {
       }
     }
 
-    // 投食涟漪
+    // 涟漪
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const r = this.ripples[i]
       const k = (this.t - r.born) / 0.7
@@ -559,16 +664,16 @@ export class FishTankEngine {
         this.ripples.splice(i, 1)
         continue
       }
-      r.mesh.scale.setScalar(0.02 + k * 0.1)
-      ;(r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - k)
+      r.mesh.scale.setScalar(r.max * (0.17 + 0.83 * k))
+      ;(r.mesh.material as THREE.MeshBasicMaterial).opacity = r.opacity * (1 - k)
     }
 
     this.updateCamera(dt)
   }
 
   private updateCamera(dt: number): void {
-    if (this.dragging) {
-      // 跟手阻尼
+    if (this.dragging || this.locked) {
+      // 跟手阻尼（锁定时保持当前视角，不回正）
       const k = 1 - Math.exp(-22 * dt)
       this.az += (this.azT - this.az) * k
       this.el += (this.elT - this.el) * k
@@ -593,9 +698,9 @@ export class FishTankEngine {
     const c = FIT_BOX.getCenter(new THREE.Vector3())
     this.camera.position.set(c.x + ce * Math.sin(this.az) * this.dist, c.y + se * this.dist, c.z + ce * Math.cos(this.az) * this.dist)
     this.camera.lookAt(c)
-    // 深度雾：后部造景融进水色，前部保持清晰
-    this.fog.near = this.dist - 0.5
-    this.fog.far = this.dist + 0.7
+    // 深度雾：只让最后方的造景略微融进水色，不能把鱼洗白
+    this.fog.near = this.dist - 0.3
+    this.fog.far = this.dist + 2.6
   }
 
   private updateFish(f: FishRuntime, dt: number): void {
@@ -670,6 +775,39 @@ export class FishTankEngine {
     if (f.z < -D / 2 + m) ndz += ((-D / 2 + m) - f.z) * 2
     if (f.z > D / 2 - m) ndz -= (f.z - (D / 2 - m)) * 2
 
+    // 成群：同种小鱼向群体质心靠拢并对齐方向
+    if (f.school) {
+      let cx = 0, cy = 0, cz = 0, avx = 0, avy = 0, avz = 0, n = 0
+      for (const o of this.fish) {
+        if (o === f || o.species !== f.species) continue
+        const ex = o.x - f.x, ey = o.y - f.y, ez = o.z - f.z
+        if (ex * ex + ey * ey + ez * ez < 0.16) {
+          cx += o.x; cy += o.y; cz += o.z
+          avx += o.vx; avy += o.vy; avz += o.vz
+          n++
+        }
+      }
+      if (n > 0) {
+        ndx += (cx / n - f.x) * 1.6 + avx / n * 4
+        ndy += (cy / n - f.y) * 1.6 + avy / n * 4
+        ndz += (cz / n - f.z) * 1.6 + avz / n * 4
+      }
+    }
+
+    // 氧气泵：鱼会避开气泡柱，并被上升水流轻轻托起
+    const pump = this.tank?.pump
+    if (pump) {
+      const px = f.x - pump.x, pz = f.z - pump.z
+      const pd = Math.hypot(px, pz)
+      if (pd < PUMP_COL_R) {
+        const k = 1 - pd / PUMP_COL_R
+        const inv = pd > 1e-4 ? 1 / pd : 0
+        ndx += px * inv * k * 1.5
+        ndz += pz * inv * k * 1.5
+        ndy += k * 0.5
+      }
+    }
+
     // 分离
     for (const o of this.fish) {
       if (o === f) continue
@@ -705,9 +843,12 @@ export class FishTankEngine {
     f.rig.group.rotateZ(clamp(f.vx * f.vz * 0.02, -0.25, 0.25))
     f.rig.group.position.set(f.x, f.y, f.z)
 
-    // 摆尾相位随速度
+    // 摆尾相位随速度；身体波动幅度也随速度变化（游得快摆得大）
     f.pulse = Math.max(0, f.pulse - dt * 3)
-    const beat = Math.sin(this.t * (3 + v * 0.6)) * 0.28 * (0.6 + 0.4 * Math.min(1, v / f.vmax))
+    const speedK = Math.min(1, v / f.vmax)
+    const beat = Math.sin(this.t * (3 + v * 0.6)) * 0.28 * (0.6 + 0.4 * speedK)
     f.rig.tailBase.rotation.y = beat
+    const shader = (f.rig.bodyMat as THREE.Material & { userData?: { shader?: { uniforms: { uWave: { value: THREE.Vector4 } } } } }).userData?.shader
+    if (shader) shader.uniforms.uWave.value.x = f.rig.bodyAmp * (0.45 + 0.8 * speedK)
   }
 }
