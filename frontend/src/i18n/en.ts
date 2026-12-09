@@ -439,6 +439,10 @@ export const en: Record<string, string> = {
   '停止积攒': 'Stop piling up',
   '恢复积攒': 'Resume piling up',
   '一键清除': 'Clear',
+  '定位城市': 'City',
+  '未定位': 'Not located',
+  '积攒特效': 'Pile up',
+  '未开启': 'Off',
   // ===== 仿真鱼缸 =====
   '仿真鱼缸': 'Fish Tank',
   '鱼缸设置': 'Tank settings',

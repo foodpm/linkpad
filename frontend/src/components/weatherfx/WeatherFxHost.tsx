@@ -11,9 +11,11 @@ interface Props {
   onUpdate: (patch: Partial<WeatherFxWidgetData>) => void
   /** 自动定位（浏览器定位 → IP 定位兜底），由 App 提供 */
   onRelocate: () => Promise<FxCity | null>
+  /** 外部（「添加组件」设置项）触发一键清除时递增 */
+  clearSignal: number
 }
 
-export function WeatherFxHost({ widget, onUpdate, onRelocate }: Props) {
+export function WeatherFxHost({ widget, onUpdate, onRelocate, clearSignal }: Props) {
   const { enabled, accumulate, city } = useMemo(() => normalizeFxWidget(widget), [widget])
   const [data, setData] = useState<WeatherData | null>(null)
   const [locating, setLocating] = useState(false)
@@ -54,7 +56,6 @@ export function WeatherFxHost({ widget, onUpdate, onRelocate }: Props) {
   if (!enabled || !spec) return null
   return (
     <WeatherFxLayer spec={spec} wind={data?.wind ?? 0} accumulate={accumulate}
-      onToggleAccumulate={() => onUpdate({ accumulate: !accumulate })}
-      clearSignal={0} engineRef={engineRef} />
+      clearSignal={clearSignal} engineRef={engineRef} />
   )
 }

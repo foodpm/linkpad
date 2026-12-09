@@ -28,7 +28,7 @@ import {
  FolderPlus, Layers, Link2, Puzzle, Cpu, Code, PenTool, Coffee, BookOpen, Briefcase, Flame, Sparkles, TrendingUp, TrendingDown,
   Edit3, Trash2, ExternalLink, Camera, MoreVertical, CheckSquare, Gem, Lock, AlertTriangle, CalendarDays, Image as ImageIcon,
   PanelLeftClose, PanelLeftOpen, Clock, Link2Off, Fish, Loader2, RefreshCw, Eye, EyeOff, CloudSun, MapPin, LogIn,
-  Folder, Bookmark, Grid3x3, LayoutGrid, Terminal, Database, Cloud, Server, Smartphone, HardDrive, Wifi, Rocket,
+  Folder, Bookmark, Grid3x3, LayoutGrid, Terminal, Database, Cloud, Server, Smartphone, HardDrive, Wifi, Rocket, Eraser,
   Wrench, Cog, Hammer, Package, Archive, ShoppingBag, ShoppingCart, CreditCard, Wallet, Coins, PieChart, Calculator,
   Banknote, PiggyBank, Gamepad2, Music, Film, Tv, Headphones, Mic, Palette, Brush, GraduationCap, Newspaper, Mail,
   MessageCircle, Users, Smile, Gift, Key, Fingerprint, Shield, Lightbulb, Zap, Leaf, TreePine, Sun, Moon, Plane,
@@ -658,9 +658,12 @@ export default function App() {
    setShowWeatherCardCategorySelect(false)
  }
 
- // 天气特效：一条 weatherfx 记录只驱动全屏特效层（不进网格、没有卡片），开关在「添加组件」弹窗里
+ // 天气特效：一条 weatherfx 记录只驱动全屏特效层（不进网格、没有卡片），开关与设置项在「添加组件」弹窗里
  const weatherFxWidget = widgetList.find((w: any) => w.type === 'weatherfx')
  const weatherFxOn = !!weatherFxWidget && weatherFxWidget.enabled !== false
+ const fxWidgetCity = weatherFxWidget?.city && Number.isFinite(weatherFxWidget.city?.lat) ? weatherFxWidget.city : null
+ const fxAccumulate = weatherFxWidget ? weatherFxWidget.accumulate !== false : true
+ const [fxClearSignal, setFxClearSignal] = useState(0)
  const toggleWeatherFx = (on: boolean) => {
    if (!weatherFxWidget) {
      if (!on) return
@@ -668,6 +671,12 @@ export default function App() {
      return
    }
    updateWidget(weatherFxWidget.id, { enabled: on })
+ }
+ // 设置项：手动重新定位天气特效城市
+ const relocateFxWeather = async () => {
+   if (!weatherFxWidget) return
+   const loc = await locateWeather()
+   if (loc) updateWidget(weatherFxWidget.id, { city: loc })
  }
 
  // 右键「修改分类」：移动组件到其他分类或常用工具
@@ -1902,7 +1911,7 @@ const handleToggleTodo = async (id: string, is_completed: number) => {
         <Suspense fallback={null}>
           <WeatherFxHost widget={weatherFxWidget}
             onUpdate={(patch: any) => updateWidget(weatherFxWidget.id, patch)}
-            onRelocate={locateWeather} />
+            onRelocate={locateWeather} clearSignal={fxClearSignal} />
         </Suspense>
       )}
 
@@ -2821,13 +2830,48 @@ const handleToggleTodo = async (id: string, is_completed: number) => {
               <div className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-sm text-gray-700">
                 <CloudSun className="w-5 h-5 text-gray-800" />
                 <span className="flex-1 truncate">{t('天气特效')}</span>
-                <span className="text-xs text-gray-400">{t('按定位天气展示')}</span>
+                <span className="text-xs text-gray-400 truncate max-w-28">
+                  {weatherFxOn ? (fxWidgetCity ? fxWidgetCity.name : t('按定位天气展示')) : t('未开启')}
+                </span>
                 <button onClick={() => toggleWeatherFx(!weatherFxOn)} role="switch" aria-checked={weatherFxOn}
                   title={weatherFxOn ? t('关闭特效') : t('开启特效')}
                   className={`relative w-9 h-5 rounded-full transition-colors flex-shrink-0 ${weatherFxOn ? 'bg-emerald-500' : 'bg-gray-200'}`}>
                   <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${weatherFxOn ? 'left-4' : 'left-0.5'}`} />
                 </button>
               </div>
+              {weatherFxOn && (
+                <>
+                  {/* 定位城市：显示当前城市 + 重新定位 / 手动更换 */}
+                  <div className="w-full flex items-center gap-2 pl-11 pr-3 py-2.5 rounded-xl text-sm text-gray-600">
+                    <MapPin className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    <span className="truncate flex-1">{fxWidgetCity ? fxWidgetCity.name : t('未定位')}</span>
+                    <button onClick={() => void relocateFxWeather()} disabled={weatherBusy}
+                      title={t('重新定位')}
+                      className="flex items-center gap-1 px-2 h-7 rounded-full text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-all flex-shrink-0 disabled:opacity-50">
+                      {weatherBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                      {t('重新定位')}
+                    </button>
+                    <button onClick={() => { setShowWidgetSelector(false); setWeatherCityTarget(weatherFxWidget!.id); setShowWeatherCitySearch(true) }}
+                      title={t('更换城市')}
+                      className="px-2 h-7 rounded-full text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-all flex-shrink-0">
+                      {t('更换城市')}
+                    </button>
+                  </div>
+                  {/* 积攒开关 + 一键清除 */}
+                  <div className="w-full flex items-center gap-3 pl-11 pr-3 py-2.5 rounded-xl text-sm text-gray-600">
+                    <span className="flex-1 truncate">{t('积攒特效')}</span>
+                    <button onClick={() => updateWidget(weatherFxWidget!.id, { accumulate: !fxAccumulate })} role="switch" aria-checked={fxAccumulate}
+                      title={fxAccumulate ? t('停止积攒') : t('恢复积攒')}
+                      className={`relative w-9 h-5 rounded-full transition-colors flex-shrink-0 ${fxAccumulate ? 'bg-emerald-500' : 'bg-gray-200'}`}>
+                      <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${fxAccumulate ? 'left-4' : 'left-0.5'}`} />
+                    </button>
+                    <button onClick={() => setFxClearSignal((s) => s + 1)}
+                      className="flex items-center gap-1 px-2.5 h-7 rounded-full text-xs bg-emerald-500 text-white hover:bg-emerald-600 transition-all flex-shrink-0">
+                      <Eraser className="w-3.5 h-3.5" /> {t('一键清除')}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
             <button onClick={() => setShowWidgetSelector(false)} className="w-full mt-3 h-11 rounded-2xl bg-gray-100 text-gray-600 hover:bg-gray-200">{t('取消')}</button>
           </div>
